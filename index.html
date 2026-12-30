@@ -9,7 +9,8 @@
 *{touch-action:manipulation;box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 body{min-height:100vh;background:linear-gradient(#070b24,#1b2355 70%,#3a2d63);color:#fff6e8;font-family:Nunito,sans-serif;text-align:center;overflow-x:hidden;user-select:none;-webkit-user-select:none}
 #fireworks,#snow{position:fixed;inset:0;pointer-events:none}
-#snow{width:100%;height:100%}
+#snow,#fireworks{width:100%;height:100%}
+#fireworks{z-index:3}
 main{position:relative;padding:20px 16px 260px}
 h1,#intro p{font:400 2.8rem "Great Vibes",cursive;color:#ffd98a}
 #tree{display:block;margin:0 auto;width:min(94vw,420px,64vh);height:auto}
@@ -25,7 +26,7 @@ button{font:700 1rem Nunito,sans-serif;padding:13px 24px;border:0;border-radius:
 </style>
 </head>
 <body>
-<div id="fireworks"></div>
+<canvas id="fireworks"></canvas>
 <canvas id="snow"></canvas>
 <button id="sound" aria-label="Müziği aç veya kapat">🔊</button>
 <div id="intro"><p>Chiaki, hediyen seni bekliyor</p><button id="start">Dokun ve sesi aç 🎵</button><button id="gift" hidden>Hediyeni aç 🎁</button></div>
@@ -39,7 +40,6 @@ button{font:700 1rem Nunito,sans-serif;padding:13px 24px;border:0;border-radius:
 <button id="play">Kar topu savaşı ❄️</button>
 <p>Aşağıdaki karda kardan adam yapabilirsin ⛄<br><small>Bir topa iki kez dokunursan dağılır</small></p>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/fireworks-js@2.10.8/dist/index.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.js"></script>
 <script>
 // ====== BURAYI DEĞİŞTİR ======
@@ -145,11 +145,81 @@ agacC.onclick = e => {
   $("message").textContent = NOTLAR[i]; SUSLER[i].acik = true; kalp();
   if (SUSLER.every(s => s.acik)) { $("letter").textContent = MEKTUP; $("letter").hidden = false; }
 };
-let fisek;
-$("gift").onclick = () => {
-  $("intro").hidden = true; muzik("agac");
-  if (window.Fireworks) { fisek = new Fireworks.default($("fireworks"), { intensity: 8 }); fisek.start(); }
-};
+// ---- Havai fişek: her 10 patlamada bir yazı ----
+const hf = $("fireworks"), f = hf.getContext("2d");
+let parcalar = [], roketler = [], patlama = 0, basladi = false, sekiller = [], sira2 = 0;
+// Havai fişekle yazılacaklar (satır satır)
+const SEKILLER = [["Güle güle", "2026"], ["❤"], ["Hoş geldin", "yeni yıl"], ["❤"], ["Chiaki"], ["❤"]];
+function noktalar(satirlar) {          // yazıyı görünmez tuvale çizip noktalara çevir
+  const c = document.createElement("canvas"), x = c.getContext("2d");
+  const W = c.width = Math.min(innerWidth, 600), tek = satirlar[0].length === 1;
+  x.font = "700 100px Nunito, sans-serif";
+  const boy = tek ? 190 : Math.min(110, 100 * W * 0.9 / Math.max(...satirlar.map(s => x.measureText(s).width)));
+  const H = c.height = Math.ceil(boy * 1.25 * satirlar.length);
+  x.font = "700 " + boy + "px Nunito, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#fff";
+  satirlar.forEach((s, i) => x.fillText(s, W / 2, boy * 1.25 * (i + 0.5)));
+  const d = x.getImageData(0, 0, W, H).data, liste = [];
+  for (let py = 0; py < H; py += 5) for (let px = 0; px < W; px += 5)
+    if (d[(py * W + px) * 4 + 3] > 128) liste.push([px - W / 2, py - H / 2]);
+  return liste;
+}
+function sekilPatlat() {
+  sekiller.push({ n: noktalar(SEKILLER[sira2 % SEKILLER.length]), t: 0, renk: renkler[sira2 % renkler.length] });
+  sira2++; patlamaSesi();
+}
+function hfBoyut() { hf.width = innerWidth; hf.height = innerHeight; }
+addEventListener("resize", hfBoyut); hfBoyut();
+function at(x = innerWidth * (0.15 + Math.random() * 0.7), y = innerHeight * (0.12 + Math.random() * 0.35)) {
+  roketler.push({ x, y: innerHeight, hedef: y });
+}
+function patlamaSesi() {          // kısık, boğuk bir "pof"
+  if (!ses || sessiz || document.hidden) return;
+  const n = ses.sampleRate * 0.6, buf = ses.createBuffer(1, n, ses.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 4;
+  const s = ses.createBufferSource(), fil = ses.createBiquadFilter(), v = ses.createGain();
+  s.buffer = buf; fil.type = "lowpass"; fil.frequency.value = 700; v.gain.value = 0.12;
+  s.connect(fil).connect(v).connect(ses.destination); s.start();
+}
+function patlat(x, y) {
+  const renk = renkler[Math.floor(Math.random() * renkler.length)];
+  for (let i = 0; i < 45; i++) {
+    const aci = i / 45 * 6.28, hz = 1 + Math.random() * 2.5;
+    parcalar.push({ x, y, vx: Math.cos(aci) * hz, vy: Math.sin(aci) * hz, omur: 1, renk });
+  }
+  patlamaSesi();
+  if (++patlama % 10 === 0) sekilPatlat();
+}
+(function hfCiz() {
+  f.clearRect(0, 0, hf.width, hf.height);
+  if ($("game").hidden) {
+    for (const r of roketler) {
+      r.y -= 9; daire(f, r.x, r.y, 2.5, "#fff");
+      if (r.y <= r.hedef) patlat(r.x, r.y);
+    }
+    roketler = roketler.filter(r => r.y > r.hedef);
+    for (const p of parcalar) {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.03; p.omur -= 0.014;
+      f.globalAlpha = Math.max(p.omur, 0); daire(f, p.x, p.y, 2.2, p.renk);
+    }
+    for (const s of sekiller) {          // merkezden açılır, parlar, söner
+      s.t += 1 / 60;
+      const ac = 1 - (1 - Math.min(s.t / 0.5, 1)) ** 3, son = Math.max(0, s.t - 2);
+      f.globalAlpha = Math.max(0, 1 - son) * 0.6 * ac; f.fillStyle = "#070b24";
+      f.fillRect(0, hf.height * 0.35 - 140, hf.width, 280);
+      f.fillStyle = s.renk;
+      for (const [x, y] of s.n) {
+        f.globalAlpha = Math.max(0, 1 - son) * (0.7 + Math.random() * 0.3);
+        f.fillRect(hf.width / 2 + x * ac, hf.height * 0.35 + y * ac + son * son * 30, 3, 3);
+      }
+    }
+    sekiller = sekiller.filter(s => s.t < 3);
+    f.globalAlpha = 1;
+    parcalar = parcalar.filter(p => p.omur > 0);
+  }
+  requestAnimationFrame(hfCiz);
+})();
+setInterval(() => { if (basladi && !document.hidden && $("game").hidden) at(); }, 1800);
+$("gift").onclick = () => { $("intro").hidden = true; muzik("agac"); basladi = true; };
 
 // ---- Kar: birikir, parmakla itilir ----
 const kar = $("snow"), k = kar.getContext("2d");
@@ -270,7 +340,7 @@ function toplariCiz() {
   requestAnimationFrame(yagdir);
 })();
 addEventListener("pointerdown", e => {
-  if (fisek && e.clientY < innerHeight - 150 && !e.target.closest("button, #game, #tree")) fisek.launch(2);
+  if (basladi && e.clientY < innerHeight - 150 && !e.target.closest("button, #game, #tree")) at(e.clientX, e.clientY);
 });
 
 // ---- Kar topu savaşı (800x360 sahne) ----
